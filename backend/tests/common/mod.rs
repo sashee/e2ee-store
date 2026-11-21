@@ -611,7 +611,7 @@ mod authenticator {
         }
 
         fn cose_key(&self) -> Vec<u8> {
-            let point = self.key.verifying_key().to_encoded_point(false);
+            let point = self.key.verifying_key().to_sec1_point(false);
             let mut out = Vec::new();
             head(&mut out, 5, 5);
             out.extend([0x01, 0x02, 0x03, 0x26, 0x20, 0x01]);
