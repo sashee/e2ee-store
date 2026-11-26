@@ -233,7 +233,7 @@ When the app starts with a fragment:
 A save:
 
 1. Runs the steps on the loaded root.
-2. Uploads the new files, three at a time, and writes each changed directory once, as soon as what it lists is written (bottom-up), then a new root with the next revision.
+2. Uploads the new files, three at a time unless the app passes `makeFlows` another `parallelUploads`, and writes each changed directory once, as soon as what it lists is written (bottom-up), then a new root with the next revision.
 3. `PUT vault` with `If-Match: "<loaded root's blob id>"`.
 4. On a 412, it reads the current root, checks it (§6.5), and runs the steps on it again from the start. Uploads of the same source (the same `Uint8Array` or `Blob`, with the same `offloadable`) are reused, so only directories are written again. The client tries at most 5 times, then reports an error.
 
@@ -376,7 +376,7 @@ Plain ES modules with no dependencies and no build step. An app copies `src/` in
 | Module            | Contents |
 |-------------------|----------|
 | `labels.js`       | `labels(namespace)` (§2) |
-| `flows.js`        | `makeFlows({ labels })` (§6): unlock, create, `save`, `list`, `read`, `setOffloadable`, passkey slots, recovery key, maintenance |
+| `flows.js`        | `makeFlows({ labels, parallelUploads })` (§6): unlock, create, `save`, `list`, `read`, `setOffloadable`, passkey slots, recovery key, maintenance |
 | `tree.js`         | The tree (§5, §6.4): its formats and names, transactions, commits, `TreeError`, `validName`, and what a root reaches |
 | `blobs.js`        | Uploading and reading encrypted blobs over the API, and `CHUNK_SIZE` (§6.12) |
 | `stream.js`       | The blob format (§3.2): sealing, opening, and its layout |

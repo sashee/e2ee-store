@@ -1,7 +1,7 @@
 // The flows of SPEC §6, on top of the API, WebAuthn and the pure modules. No DOM here.
 //
-// `makeFlows({ labels })` configures them for one app, whose data is a tree of files (SPEC §5): `labels` come from
-// labels.js.
+// `makeFlows({ labels, parallelUploads })` configures them for one app, whose data is a tree of files (SPEC §5):
+// `labels` come from labels.js; `parallelUploads` (default 3) is how many uploads a save runs at once.
 //
 // A session is { masterKey, contentKey, stateId, keys: { doc, blobId, writable }, user, root }, where `root` is the
 // loaded root directory: { version, revision, entries, blobId, writable }.
@@ -23,7 +23,7 @@ const io = { putBlob: api.putBlob, putRef: api.putRef, getBlob: api.getBlob };
 const now = () => Date.now();
 /** Directories kept in memory per content key; the oldest go first. */
 const CACHED_DIRS = 4096;
-/** Uploads running at once in a save. */
+/** Uploads running at once in a save, unless the app says otherwise. */
 const PARALLEL_UPLOADS = 3;
 
 /** Runs at most `max` of the tasks given to it at a time. */
@@ -74,7 +74,9 @@ async function listAllBlobs() {
 /** The secrets of a new vault. Nothing is stored until `createVault`. */
 export const newSecrets = () => ({ masterKey: randomBytes(32), recoveryKey: generateRecoveryKey() });
 
-export function makeFlows({ labels }) {
+export function makeFlows({ labels, parallelUploads = PARALLEL_UPLOADS }) {
+  if (!Number.isSafeInteger(parallelUploads) || parallelUploads < 1) throw new TypeError("parallelUploads is a whole number, at least 1");
+
   async function loadKeys() {
     const blobId = await api.getRef("keys");
     if (!blobId) return null;
@@ -127,7 +129,7 @@ export function makeFlows({ labels }) {
    */
   function treeIO(session, { signal, uploads = new Map(), onUploaded = () => {} } = {}) {
     const { contentKey } = session;
-    const limit = limiter(PARALLEL_UPLOADS);
+    const limit = limiter(parallelUploads);
     const upload = async (source, offloadable) => {
       const plaintext = source instanceof Uint8Array ? source : new Uint8Array(await source.arrayBuffer());
       const done = await encrypted.putBlob(contentKey, labels.file, plaintext, { offloadable, signal });
@@ -461,7 +463,7 @@ export function makeFlows({ labels }) {
     const { known } = cacheOf(session.contentKey);
     const dir = offloadable && ids.find((id) => known.get(id)?.kind === "dir");
     if (dir) throw new TypeError(`Only files can be offloadable, and ${dir} is a directory`);
-    const limit = limiter(PARALLEL_UPLOADS);
+    const limit = limiter(parallelUploads);
     await Promise.all(ids.map((id) => limit(() => api.setOffloadable(id, offloadable))));
   }
 

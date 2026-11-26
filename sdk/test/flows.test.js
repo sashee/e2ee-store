@@ -395,6 +395,48 @@ test("the same content uploaded offloadable and not is two files, each uploaded 
   assert.deepEqual(progress.at(-1), { files: 2, bytes: 12, totalFiles: 2, totalBytes: 12 });
 });
 
+/** The most `<method> /blobs/…` requests in flight at once while `run` runs, each held a little to overlap. → [most, run's result] */
+async function mostAtOnce(method, run) {
+  const { fetch } = globalThis;
+  let inFlight = 0;
+  let most = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    if (init.method !== method || !new URL(url, "http://localhost").pathname.includes("/blobs/")) return fetch(url, init);
+    inFlight += 1;
+    most = Math.max(most, inFlight);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return await fetch(url, init);
+    } finally {
+      inFlight -= 1;
+    }
+  };
+  try {
+    const result = await run();
+    return [most, result];
+  } finally {
+    globalThis.fetch = fetch;
+  }
+}
+
+test("a save, and setOffloadable, run as many requests at once as the app allows", async () => {
+  const names = ["a", "b", "c", "d", "e"];
+  const files = (tx) => names.reduce((next, name) => next.put([name], next.upload(encode(name))), tx);
+  const counted = async (using) => {
+    const { session } = await newAccount();
+    const [uploads, { session: saved }] = await mostAtOnce("PUT", () => using.save(session, [files]));
+    const ids = (await using.list(saved, [])).map((e) => e.id);
+    const [patches] = await mostAtOnce("PATCH", () => using.setOffloadable(saved, ids, true));
+    return [uploads, patches];
+  };
+  assert.deepEqual(await counted(flows), [3, 3], "three by default");
+  assert.deepEqual(await counted(makeFlows({ labels: L, parallelUploads: 1 })), [1, 1]);
+  assert.deepEqual(await counted(makeFlows({ labels: L, parallelUploads: 10 })), [5, 5], "no more than there are");
+  for (const parallelUploads of [0, -1, 1.5, "2", null, Infinity]) {
+    assert.throws(() => makeFlows({ labels: L, parallelUploads }), TypeError, String(parallelUploads));
+  }
+});
+
 test("a file the server has lost is a BlobLostError naming its blob", async () => {
   const { server, session } = await newAccount();
   const { session: saved } = await flows.save(session, [(tx) => tx.put(["a.flac"], tx.upload(new Uint8Array(100_000), { offloadable: true }))]);
