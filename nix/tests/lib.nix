@@ -1,13 +1,10 @@
 # NixOS VM test of one app's instance (../lib.nix): the service, the socket's access control, the admin wrapper
-# and the sandbox.
+# and the sandbox. An app runs it on its own instance, with its module and whatever configuration it wants around it:
 #
-# The machine is an input, so an app (or a host repository) runs this against its own configuration, the way
-# sashee/nixos-test runs monitoring-platform's harness:
-#
-#   import "${e2ee-store}/nix/tests/lib.nix" {
+#   e2ee-store.lib.instanceTest {
 #     inherit pkgs;
 #     instance = "notes";                        # services.notes, defined by machineModules
-#     machineModules = [ <app module> <host config> ];
+#     machineModules = [ <app module> { services.notes.enable = true; } ];
 #     extraTestScript = ''…'';                   # optional; may use get(path, CLIENT)
 #   }
 #
@@ -21,7 +18,13 @@
 }:
 pkgs.testers.runNixOSTest {
   name = instance;
-  # So a host config that sets nixpkgs.config or overlays still evaluates.
+  # GitHub's arm64 runners have no /dev/kvm, and NixOS tests require the `kvm` builder feature by default, so Nix
+  # would refuse to run them there at all. Dropping the requirement only lets them schedule: QEMU still asks for KVM
+  # first (accel=kvm:tcg) and Nix exposes /dev/kvm wherever the machine has it, so emulation (TCG, ~8x slower)
+  # happens only where KVM is truly missing. x86 keeps the requirement, so a slow emulated run never happens by
+  # accident.
+  requiredFeatures.kvm = !pkgs.stdenv.hostPlatform.isAarch64;
+  # So machine modules that set nixpkgs.config or overlays still evaluate.
   node.pkgsReadOnly = false;
   nodes.machine =
     { config, pkgs, ... }:

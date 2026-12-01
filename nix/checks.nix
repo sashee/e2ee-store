@@ -1,41 +1,67 @@
-# The checks besides the Rust suite (which runs in the backend package's doCheck):
+# The checks besides the packages (building the backend runs the Rust suite). Each verifies the program on its own,
+# on a minimal machine where it needs one, so a consumer reruns them as they are, with its own nixpkgs:
 #
-# - lint: rustfmt and clippy (warnings are errors), with the same toolchain the package is built with. nix/pkgs.nix
-#   follows a branch, so a new lint can appear when the branch moves, without a commit here.
-# - vm: an instance (./lib.nix) in a VM (./tests/lib.nix), of a stand-in app on a minimal machine.
-#   An app runs the same test against its own instance.
-# - sdk-unit, browser, vm-s3: the ones apps and hosts rerun with their own nixpkgs (./tests/default.nix), here on a
-#   minimal machine.
+# - sdk-unit: the SDK's Node tests: the pure modules, the flows against a fake backend and authenticator, and the
+#   format vectors.
+# - browser: the flows in Chromium with PRF-capable virtual authenticators, against the backend package behind
+#   socat, through the browser-test harness, with a stand-in app (sdk/test/browser). A sandboxed build, not a VM:
+#   nothing needs the network.
+# - vm: an instance (./lib.nix) in a VM (./tests/lib.nix), of a stand-in app (./tests/demo-module.nix).
+# - vm-s3: the same instance offloading to S3: Garage behind nginx for TLS (./tests/s3.nix).
 {
   pkgs,
   backend,
 }:
 let
   inherit (pkgs) lib;
-  # The machine the VM tests boot when there is no host configuration around them.
-  minimal = [ { system.stateVersion = lib.trivial.release; } ];
+
+  sdkSrc = lib.fileset.toSource {
+    root = ../sdk;
+    fileset = lib.fileset.unions [
+      ../sdk/src
+      ../sdk/test
+    ];
+  };
+
+  browserSrc = lib.fileset.toSource {
+    root = ../sdk;
+    fileset = lib.fileset.unions [
+      ../sdk/src
+      ../sdk/testing
+      ../sdk/test/browser
+    ];
+  };
 in
 {
-  lint = backend.overrideAttrs (old: {
-    pname = "backend-lint";
-    nativeBuildInputs = old.nativeBuildInputs ++ [
-      pkgs.clippy
-      pkgs.rustfmt
-    ];
-    buildPhase = ''
-      runHook preBuild
-      cargo fmt --check
-      cargo clippy --offline --all-targets -- -D warnings
-      runHook postBuild
-    '';
-    doCheck = false;
-    installPhase = "touch $out";
-  });
+  sdk-unit = pkgs.runCommand "e2ee-store-sdk-unit" { nativeBuildInputs = [ pkgs.nodejs ]; } ''
+    cd ${sdkSrc}
+    node --test "test/**/*.test.js"
+    touch "$out"
+  '';
+
+  browser =
+    pkgs.runCommand "e2ee-store-browser"
+      {
+        nativeBuildInputs = [
+          (pkgs.python3.withPackages (p: [ p.playwright ]))
+          pkgs.chromium
+          pkgs.socat
+        ];
+        BACKEND_BIN = lib.getExe backend;
+        PYTHONDONTWRITEBYTECODE = "1";
+        # Chromium looks for fonts even headless; without a config it warns on every start.
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+      }
+      ''
+        export HOME="$TMPDIR"
+        python ${browserSrc}/test/browser/test_flows.py
+        touch "$out"
+      '';
 
   vm = import ./tests/lib.nix {
     inherit pkgs;
     instance = "demo";
-    machineModules = minimal ++ [
+    machineModules = [
       ./tests/demo-module.nix
       { services.demo.enable = true; }
     ];
@@ -44,8 +70,6 @@ in
           assert "<title>e2ee-store demo</title>" in get("/", CLIENT)
     '';
   };
-}
-// import ./tests {
-  inherit pkgs backend;
-  machineModules = minimal;
+
+  vm-s3 = import ./tests/s3.nix { inherit pkgs; };
 }

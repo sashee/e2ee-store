@@ -5,12 +5,7 @@
 # in each of several targets, an emptied bucket is filled again, and one whose bucket is gone is emptied but, still
 # configured, not forgotten;
 # the credentials stay the service's; and against a real S3, the sweep, an outage and a lost object.
-#
-# `machineModules` are the machine's own configuration, as for ./lib.nix: a host repository passes its real one.
-{
-  pkgs,
-  machineModules,
-}:
+{ pkgs }:
 let
   inherit (pkgs) lib;
 
@@ -53,7 +48,7 @@ in
 import ./lib.nix {
   inherit pkgs;
   instance = "demo";
-  machineModules = machineModules ++ [
+  machineModules = [
     ./demo-module.nix
     {
       virtualisation.memorySize = lib.mkDefault 2048;

@@ -753,7 +753,7 @@ secret_access_key = "…"
   - Nothing of the credential file reaches the journal, failures included.
 - **Smoke test:** the server serves requests over the Unix socket and cleans the socket up on shutdown; the socket is its group's alone, and a stale one is replaced but a live one isn't.
 - **Admin commands:** `user create`, `list` and `delete`, `setup-token create`, `storage` and `forget`, against the binary.
-- **VM test of an instance** (`nix/tests/lib.nix`): the socket's access control, the admin wrapper running as the service user, a restart, and the sandbox. Apps and hosts run it on their own instance and machine.
+- **VM test of an instance** (`nix/tests/lib.nix`): the socket's access control, the admin wrapper running as the service user, a restart, and the sandbox. Apps run it on their own instance (`lib.instanceTest`).
 - **Concurrency test:** several writers compare-and-swap the same ref in parallel. Exactly one must win in each round.
 - **Connections:** readers see what the writer committed and can't write; a transaction a call leaves open, a panicking one's included, is rolled back before the next call; the WAL outlives a call, and the last connection's close, the writer's, deletes it. Moving blobs out shrinks the database file by the end of the pass.
 - **Manual checks:** register and log in with PRF through:
