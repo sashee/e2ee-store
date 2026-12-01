@@ -6,7 +6,7 @@
 #   { config, lib, pkgs, ... }:
 #   let
 #     cfg = config.services.notes;
-#     e2ee = import "${e2ee-store}/nix/lib.nix" { inherit config lib pkgs; };
+#     e2ee = e2ee-store.lib.instance { inherit config lib pkgs; };
 #   in
 #   {
 #     options.services.notes = e2ee.options { name = "notes"; } // {
@@ -22,7 +22,8 @@
 # The host then sets `services.notes.settings.public_hosts` (backend SPEC §10) and, for offloadable blobs,
 # `services.notes.storageBackends` and `settings.blob_target` (backend SPEC §7.4, §10.1).
 #
-# Plain functions, no flake: the packages are built with the host's own nixpkgs. Everything of an instance is
+# `packages` are the backend and the SDK (for the app's static files), built with the module's `pkgs`, so with the
+# host's own nixpkgs, overlays and config, not with this flake's nixpkgs. Everything of an instance is
 # named after it: the user and group, /run/<name>/backend.sock, /var/lib/<name>, the `<name>.service` unit
 # and the admin wrapper (`sudo <name> user create alice`), which switches to the service user itself, so
 # SQLite's WAL files can never end up owned by root. Instances share nothing: each has its own users,
@@ -40,6 +41,11 @@ let
 
   socketPathOf = name: "/run/${name}/backend.sock";
 
+  packages = {
+    backend = pkgs.callPackage ../backend/package.nix { };
+    sdk = pkgs.callPackage ../sdk/package.nix { };
+  };
+
   # The settings `config` fills in from the other options; the host sets the rest.
   managedSettings = [
     "socket"
@@ -53,8 +59,8 @@ let
     {
       package = lib.mkOption {
         type = lib.types.package;
-        default = pkgs.callPackage ../backend/package.nix { };
-        defaultText = lib.literalExpression "pkgs.callPackage \"\${e2ee-store}/backend/package.nix\" { }";
+        default = packages.backend;
+        defaultText = lib.literalExpression "(e2ee-store.lib.instance { inherit config lib pkgs; }).packages.backend";
         description = "The backend.";
       };
 
@@ -273,6 +279,6 @@ let
     };
 in
 {
-  inherit options;
+  inherit options packages;
   config = instanceConfig;
 }

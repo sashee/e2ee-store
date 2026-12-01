@@ -1,28 +1,31 @@
 SHELL := bash
 
 # Two kinds of targets:
-# - hermetic ones (check, package) go through nix-build (default.nix), in the Nix sandbox;
-# - the development loop (test, lint, …) runs inside the nix shell (shell.nix). Already inside
-#   `nix-shell`? Then the commands run directly.
+# - hermetic ones (check, package, test-browser) build the flake's outputs, in the Nix sandbox;
+# - the development loop (test, lint, …) runs inside the flake's dev shell. --ignore-env keeps the host's
+#   environment (CARGO_*, RUSTFLAGS, …) out of it. Already inside `nix develop`? Then the commands run directly.
 ifdef IN_NIX_SHELL
 RUN := bash -c
 else
-RUN := nix-shell --pure shell.nix --run
+RUN := nix develop --ignore-env --keep-env-var HOME --keep-env-var TERM --command bash -c
 endif
-NIX_BUILD := nix-build --max-jobs auto
+NIX := nix --print-build-logs --max-jobs auto
+SYSTEM = $(shell nix eval --impure --raw --expr builtins.currentSystem)
 
-.PHONY: all check package test test-backend test-sdk test-browser lint fmt build clean
+.PHONY: all check checks package test test-backend test-sdk test-browser lint fmt build clean
 
-# Everything, hermetic: both packages, lint, the Rust suite, the SDK's unit tests, the browser test and the VM tests
-# (`vm`, `vm-s3`), in the Nix sandbox. This is what CI runs.
 all: check
 
-check:
-	$(NIX_BUILD) --no-out-link
+# Everything CI runs: every flake check (both packages, the Rust suite, the SDK's unit tests, the browser test and
+# the VM tests, `vm` and `vm-s3`) in the Nix sandbox, and lint.
+check: checks lint
 
-# Just the packages (building the backend still runs the Rust suite). result/ and result-2/ link to them.
+checks:
+	$(NIX) flake check
+
+# Just the packages (building the backend still runs the Rust suite). result/ and result-1/ link to them.
 package:
-	$(NIX_BUILD) -A backend -A sdk
+	$(NIX) build .#backend .#sdk
 
 # ---------------------------------------------------------------- development loop (incremental, dev shell)
 
@@ -36,8 +39,10 @@ test-sdk:
 
 # The flows in Chromium against the backend. Hermetic: Chromium and Playwright come with the check, not the shell.
 test-browser:
-	$(NIX_BUILD) --no-out-link -A checks.browser
+	$(NIX) build --no-link .#checks.$(SYSTEM).browser
 
+# rustfmt and clippy, with the toolchain of the flake's nixpkgs. Not a flake check: consumers rerun those with their
+# own nixpkgs, whose newer lints would fail them on code they don't own.
 lint:
 	$(RUN) 'cd backend && cargo fmt --check && cargo clippy --all-targets -- -D warnings'
 
