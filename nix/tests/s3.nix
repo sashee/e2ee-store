@@ -39,6 +39,19 @@ let
       access_key_id = "${keyId}"
       secret_access_key = "${secret}"
     '';
+  # The test's own S3 client, as the backend sees the buckets: `rclone --config <this> ls s3:blobs`.
+  rcloneConfig = pkgs.writeText "rclone.conf" ''
+    [s3]
+    type = s3
+    provider = Other
+    endpoint = https://localhost:9000
+    region = garage
+    force_path_style = true
+    access_key_id = ${keyId}
+    secret_access_key = ${secret}
+    # The key may not create buckets, and doesn't need to: the test creates them with Garage's CLI.
+    no_check_bucket = true
+  '';
   # Backend name → bucket.
   backends = {
     garage = "blobs";
@@ -55,12 +68,17 @@ import ./lib.nix {
       # Garage wants at least 1 GiB free.
       virtualisation.diskSize = lib.mkDefault 2048;
       security.pki.certificateFiles = [ "${certs}/ca.crt" ];
-      environment.systemPackages = [ pkgs.minio-client ];
+      # Not minio-client: abandoned upstream, and marked insecure from nixpkgs 26.11 on.
+      environment.systemPackages = [ pkgs.rclone ];
 
       services.garage = {
         enable = true;
-        package = pkgs.garage;
+        # Not `pkgs.garage`: that is still 1.x, which is end-of-life and marked insecure from 26.11 on, so the test
+        # would stop evaluating.
+        package = pkgs.garage_2;
         settings = {
+          replication_factor = 1;
+          consistency_mode = "consistent";
           rpc_bind_addr = "127.0.0.1:3901";
           rpc_public_addr = "127.0.0.1:3901";
           rpc_secret = "5c1915fa04d0b6739675c61bf5907eb0fe3d9c69850c83820f51b4d25d13868c";
@@ -68,16 +86,7 @@ import ./lib.nix {
             s3_region = "garage";
             api_bind_addr = "[::1]:3900";
           };
-        }
-        // (
-          if lib.versionAtLeast pkgs.garage.version "2" then
-            {
-              replication_factor = 1;
-              consistency_mode = "consistent";
-            }
-          else
-            { replication_mode = "none"; }
-        );
+        };
       };
 
       services.nginx = {
@@ -136,10 +145,12 @@ import ./lib.nix {
     import re
 
     API = f"curl -sf --unix-socket {SOCKET} -H 'Origin: http://localhost' -b /tmp/jar -c /tmp/jar"
+    S3 = "rclone --config ${rcloneConfig}"
 
 
     def objects(bucket="blobs"):
-        return machine.succeed(f"mc ls --recursive s3/{bucket}")
+        """The bucket's objects, one per line: size, then key."""
+        return machine.succeed(f"{S3} ls s3:{bucket}")
 
 
     def restart():
@@ -181,7 +192,9 @@ import ./lib.nix {
             machine.succeed(f"garage bucket create {bucket}")
             machine.succeed(f"garage bucket allow --read --write {bucket} --key demo")
         machine.wait_for_unit("nginx.service")
-        machine.succeed("mc alias set s3 https://localhost:9000 ${keyId} ${secret} --api S3v4")
+        # The client reaches both buckets, through nginx's TLS.
+        for bucket in ["blobs", "blobs2"]:
+            assert objects(bucket) == "", objects(bucket)
 
     with subtest("offloadable blobs go to S3, and read back from there"):
         link = re.search(r"#setup=(\S+)", machine.succeed(f"{NAME} setup-token create alice"))
@@ -203,46 +216,46 @@ import ./lib.nix {
     with subtest("changing the target moves them back, and out again"):
         machine.succeed("systemctl set-environment BACKEND_BLOB_TARGET=local")
         restart()
-        machine.wait_until_succeeds(f"! mc ls --recursive s3/blobs | grep -q {blob}")
+        machine.wait_until_succeeds(f"! {S3} ls s3:blobs | grep -q {blob}")
         machine.succeed(f"{API} -o /tmp/whole http://localhost/api/v1/blobs/{blob} && cmp /tmp/track /tmp/whole")
         machine.succeed("systemctl unset-environment BACKEND_BLOB_TARGET")
         restart()
-        machine.wait_until_succeeds(f"mc ls --recursive s3/blobs | grep -q {blob}")
+        machine.wait_until_succeeds(f"{S3} ls s3:blobs | grep -q {blob}")
         machine.succeed(f"{API} -o /tmp/whole http://localhost/api/v1/blobs/{blob} && cmp /tmp/track /tmp/whole")
 
     with subtest("from one backend to another, without the database"):
         machine.succeed("systemctl set-environment BACKEND_BLOB_TARGET=garage2")
         restart()
-        machine.wait_until_succeeds(f"mc ls --recursive s3/blobs2 | grep -q {blob}")
-        machine.wait_until_succeeds(f"! mc ls --recursive s3/blobs | grep -q {blob}")
+        machine.wait_until_succeeds(f"{S3} ls s3:blobs2 | grep -q {blob}")
+        machine.wait_until_succeeds(f"! {S3} ls s3:blobs | grep -q {blob}")
         machine.succeed(f"{API} -o /tmp/whole http://localhost/api/v1/blobs/{blob} && cmp /tmp/track /tmp/whole")
         report = machine.succeed(f"{NAME} storage")
         # The admin command reads the configuration as written: the override is the service's alone.
         assert re.search(r"^garage2\s+1\s", report, re.M), report
         machine.succeed("systemctl unset-environment BACKEND_BLOB_TARGET")
         restart()
-        machine.wait_until_succeeds(f"mc ls --recursive s3/blobs | grep -q {blob}")
-        machine.wait_until_succeeds(f"! mc ls --recursive s3/blobs2 | grep -q {blob}")
+        machine.wait_until_succeeds(f"{S3} ls s3:blobs | grep -q {blob}")
+        machine.wait_until_succeeds(f"! {S3} ls s3:blobs2 | grep -q {blob}")
 
     with subtest("a copy in each target: the database and both backends"):
         machine.succeed("systemctl set-environment BACKEND_BLOB_TARGET=local,garage,garage2")
         restart()
-        machine.wait_until_succeeds(f"mc ls --recursive s3/blobs2 | grep -q {blob}")
+        machine.wait_until_succeeds(f"{S3} ls s3:blobs2 | grep -q {blob}")
         assert blob in objects(), objects()
         report = machine.succeed(f"{NAME} storage")
         assert re.search(r"^local\s+1\s", report, re.M), report
         assert "by copies: 1 with 3" in report, report
 
     with subtest("a bucket emptied behind the server's back is filled again"):
-        machine.succeed("mc rm --recursive --force s3/blobs2/demo/")
+        machine.succeed(f"{S3} delete s3:blobs2/demo")
         assert blob not in objects("blobs2")
         restart()
-        machine.wait_until_succeeds(f"mc ls --recursive s3/blobs2 | grep -q {blob}")
+        machine.wait_until_succeeds(f"{S3} ls s3:blobs2 | grep -q {blob}")
         machine.succeed(f"{API} -o /tmp/whole http://localhost/api/v1/blobs/{blob} && cmp /tmp/track /tmp/whole")
 
     with subtest("a backend whose bucket is gone: out of the targets, its copies go; configured, it isn't forgotten"):
         machine.systemctl(f"stop {NAME}.service")
-        machine.succeed("mc rm --recursive --force s3/blobs2/demo/")
+        machine.succeed(f"{S3} delete s3:blobs2/demo")
         machine.succeed("garage bucket delete --yes blobs2")
         machine.succeed("systemctl set-environment BACKEND_BLOB_TARGET=local,garage")
         restart()
@@ -265,9 +278,9 @@ import ./lib.nix {
         orphan = "demo/00000000-0000-4000-8000-000000000000/" + "0" * 64
         others = ["demo/readme.txt", "other/" + "0" * 64]
         for key in [orphan, *others]:
-            machine.succeed(f"echo x | mc pipe s3/blobs/{key}")
+            machine.succeed(f"echo x | {S3} rcat s3:blobs/{key}")
         restart()
-        machine.wait_until_succeeds(f"! mc ls --recursive s3/blobs | grep -q {orphan.split('/')[1]}")
+        machine.wait_until_succeeds(f"! {S3} ls s3:blobs | grep -q {orphan.split('/')[1]}")
         listed = objects()
         for key in others:
             assert key.split("/")[-1] in listed, listed
@@ -283,14 +296,14 @@ import ./lib.nix {
         machine.wait_for_open_port(9000)
         assert second not in objects(), "it waited in the database"
         restart()
-        machine.wait_until_succeeds(f"mc ls --recursive s3/blobs | grep -q {second}")
+        machine.wait_until_succeeds(f"{S3} ls s3:blobs | grep -q {second}")
         machine.succeed(f"{API} -o /tmp/back http://localhost/api/v1/blobs/{second} && cmp /tmp/second /tmp/back")
         assert status(blob) == "200"
 
     with subtest("an object S3 lost reads as lost"):
         key = re.search(rf"demo/[0-9a-f-]+/{blob}", objects())
         assert key, objects()
-        machine.succeed(f"mc rm s3/blobs/{key.group(0)}")
+        machine.succeed(f"{S3} deletefile s3:blobs/{key.group(0)}")
         assert status(blob) == "410", status(blob)
 
     with subtest("nothing of the credential file went in the log, failures included"):
