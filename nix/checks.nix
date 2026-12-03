@@ -55,6 +55,7 @@ in
       ''
         export HOME="$TMPDIR"
         python ${browserSrc}/test/browser/test_flows.py
+        python ${browserSrc}/test/browser/test_memory.py
         touch "$out"
       '';
 
