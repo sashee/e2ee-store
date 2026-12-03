@@ -84,6 +84,14 @@ window.app = {
       ),
     };
   },
+  /** `count` blobs of `size` random bytes, uploaded one after another. */
+  async putBlobs(count, size) {
+    for (let i = 0; i < count; i++) {
+      const bytes = new Uint8Array(size);
+      for (let at = 0; at < size; at += 65536) crypto.getRandomValues(bytes.subarray(at, at + 65536));
+      await api.putBlob(bytes);
+    }
+  },
   /** An offloadable file: flagged on the server, unlike its directory and the root, and the flag changes by blob ID. */
   async offloadable() {
     const content = new Uint8Array(100_000).fill(1);

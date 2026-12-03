@@ -157,6 +157,20 @@ test("logins, other statuses and aborted requests aren't made again", async () =
   }
 });
 
+test("an upload reads the server's answer: Chromium keeps the body of a request whose answer goes unread", async () => {
+  signedIn();
+  const { fetch } = globalThis;
+  const answers = [];
+  globalThis.fetch = async (url, init) => {
+    const response = await fetch(url, init);
+    answers.push(response);
+    return response;
+  };
+  await api.putBlob(new Uint8Array([1, 2, 3]));
+  assert.equal(answers.length, 1);
+  assert.ok(answers[0].bodyUsed);
+});
+
 test("a ref write whose answer was lost counts as written when it is made again", async () => {
   const server = signedIn();
   const first = await api.putBlob(new Uint8Array([1]));

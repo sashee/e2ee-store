@@ -174,7 +174,9 @@ export async function putRef(name, blobId, expected) {
 /** Uploads a blob under its SHA-256 and returns the ID. `offloadable` (SPEC §6.13) only applies to a new blob. */
 export async function putBlob(bytes, { offloadable = false, signal } = {}) {
   const id = await sha256Hex(bytes);
-  await call("PUT", `/blobs/${id}`, { body: bytes, headers: offloadable ? { "Blob-Offloadable": "true" } : {}, signal, retried: true });
+  const response = await call("PUT", `/blobs/${id}`, { body: bytes, headers: offloadable ? { "Blob-Offloadable": "true" } : {}, signal, retried: true });
+  // Read through, though unused: until its answer is read, Chromium keeps the request, and with it the bytes.
+  await response.json();
   return id;
 }
 
