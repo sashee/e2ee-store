@@ -124,7 +124,8 @@ The systems are `x86_64-linux` and `aarch64-linux`, the ones CI tests.
 
 nixpkgs is the flake's input, locked in `flake.lock`, for this repository's own builds and checks only: consumers
 override it with `follows`. A nightly workflow (`update-flake.yml`) moves it to the newest commit of the stable release
-it tracks, or to the next stable release once that is tagged, and commits that to `main` if every check passes.
+it tracks, or to the next stable release once that is tagged, commits that, and pushes that same commit to `main` if
+every check passes.
 
 ```sh
 nix develop              # the dev shell: cargo, clippy, rustfmt, rust-analyzer, node
