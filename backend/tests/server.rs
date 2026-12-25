@@ -174,6 +174,15 @@ fn with_copies(instance: &Instance) {
     .unwrap();
 }
 
+/// A storage report without its free-space line, which follows whatever else writes to the disk.
+fn without_free_space(report: &str) -> String {
+    report
+        .lines()
+        .filter(|line| !line.starts_with("free: "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
 fn forget_drops_a_gone_backends_copies_but_not_the_last_unless_told() {
     let instance = Instance::new();
@@ -218,7 +227,11 @@ fn forget_drops_a_gone_backends_copies_but_not_the_last_unless_told() {
     );
     assert!(why.contains(&blob_id("aa")), "the blob is listed: {why}");
     assert!(why.contains("nothing forgotten"), "{why}");
-    assert_eq!(instance.ok(&["storage"]), before, "nothing changed");
+    assert_eq!(
+        without_free_space(&instance.ok(&["storage"])),
+        without_free_space(&before),
+        "nothing changed"
+    );
 
     let forgot = instance.ok(&["forget", "aws", "--accept-loss"]);
     assert!(forgot.contains("Forgot backend aws: 3 copies"), "{forgot}");
